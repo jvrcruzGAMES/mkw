@@ -74,7 +74,7 @@ func (s *Service) CreateHolder(ctx context.Context, req *lbv1.CreateHolderReques
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
-	s.holders.Set(name, rec)
+	s.holders.Put(name, rec)
 	return holderToProto(rec), nil
 }
 
@@ -94,7 +94,7 @@ func (s *Service) UpdateHolder(ctx context.Context, req *lbv1.UpdateHolderReques
 		rec.ResourceLink = h.GetResourceLink()
 	}
 	rec.UpdatedAt = time.Now().UTC()
-	s.holders.Set(rec.Name, rec)
+	s.holders.Put(rec.Name, rec)
 	return holderToProto(rec), nil
 }
 
@@ -127,7 +127,7 @@ func (s *Service) RegisterScore(ctx context.Context, req *lbv1.RegisterScoreRequ
 		ResourceLink: sc.GetResourceLink(),
 		UpdatedAt:    time.Now().UTC(),
 	}
-	s.scores.Set(name, rec)
+	s.scores.Put(name, rec)
 	return scoreToProto(rec), nil
 }
 
@@ -145,11 +145,11 @@ func (s *Service) DeleteScore(ctx context.Context, req *lbv1.DeleteScoreRequest)
 }
 
 func (s *Service) BrowseLeaderboard(ctx context.Context, req *lbv1.BrowseLeaderboardRequest) (*lbv1.BrowseLeaderboardResponse, error) {
-	snap := s.scores.Snapshot()
-	recs := make([]ScoreRecord, 0, len(snap))
-	for _, r := range snap {
+	recs := make([]ScoreRecord, 0, s.scores.Len())
+	s.scores.Range(func(_ string, r ScoreRecord) bool {
 		recs = append(recs, r)
-	}
+		return true
+	})
 	sort.Slice(recs, func(i, j int) bool {
 		return recs[i].Score > recs[j].Score
 	})

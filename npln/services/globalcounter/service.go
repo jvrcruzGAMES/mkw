@@ -2,8 +2,6 @@
 package globalcounter
 
 import (
-	"context"
-
 	gcv1 "github.com/jvrcruzGAMES/mkw/gen/npln/globalcounter/v1"
 	"github.com/jvrcruzGAMES/mkw/npln/names"
 )

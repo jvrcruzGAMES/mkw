@@ -63,7 +63,7 @@ func (s *Service) CreateContent(ctx context.Context, req *hydrov1.CreateContentR
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
-	s.store.Set(name, rec)
+	s.store.Put(name, rec)
 	return toProto(rec), nil
 }
 
@@ -87,15 +87,13 @@ func (s *Service) SearchContent(ctx context.Context, req *hydrov1.SearchContentR
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	for _, rec := range s.store.Snapshot() {
+	s.store.Range(func(_ string, rec ContentRecord) bool {
 		if userFilter != "" && !strings.EqualFold(rec.User, userFilter) {
-			continue
+			return true
 		}
 		out = append(out, toProto(rec))
-		if len(out) >= limit {
-			break
-		}
-	}
+		return len(out) < limit
+	})
 	return &hydrov1.SearchContentResponse{Contents: out}, nil
 }
 
