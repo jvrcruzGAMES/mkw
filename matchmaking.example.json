@@ -1,0 +1,24 @@
+{
+  "default": {
+    "min_players": 2,
+    "max_players": 24
+  },
+  "configs": {
+    "race_worldwide": {
+      "min_players": 2,
+      "max_players": 24
+    },
+    "knockout_tour": {
+      "min_players": 2,
+      "max_players": 24
+    },
+    "battle": {
+      "min_players": 2,
+      "max_players": 24
+    },
+    "friend_room": {
+      "min_players": 2,
+      "max_players": 24
+    }
+  }
+}
