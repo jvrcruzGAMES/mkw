@@ -59,7 +59,7 @@ func Register(srv *grpc.Server, s Services) {
 	messagingv1.RegisterMessagingServer(srv, s.Messaging)
 	maintenancev1.RegisterMaintenanceScheduleServiceServer(srv, s.Maintenance)
 	ugcstorev1.RegisterUgcstoreServer(srv, s.UGC)
-	ugcstorev1.RegisterScreeningServer(srv, screeningAdapter{s.UGC})
+	ugcstorev1.RegisterScreeningServer(srv, screeningAdapter{s: s.UGC})
 	hydrov1.RegisterDatastoreServer(srv, s.Datastore)
 	lbv1.RegisterLeaderboardServiceServer(srv, s.Leaderboard)
 	gamesyncv1.RegisterGamesyncServer(srv, s.Gamesync)
@@ -67,8 +67,15 @@ func Register(srv *grpc.Server, s Services) {
 	appconfigv1.RegisterAppconfigServer(srv, s.Appconfig)
 }
 
-type screeningAdapter struct{ s *ugcsvc.Service }
+type screeningAdapter struct {
+	ugcstorev1.UnimplementedScreeningServer
+	s *ugcsvc.Service
+}
 
 func (a screeningAdapter) CreateReport(ctx context.Context, req *ugcstorev1.CreateReportRequest) (*ugcstorev1.Report, error) {
 	return a.s.CreateReport(ctx, req)
+}
+
+func (a screeningAdapter) IssueUploadUri(ctx context.Context, req *ugcstorev1.IssueUploadUriRequest) (*ugcstorev1.IssueUploadUriResponse, error) {
+	return a.s.IssueUploadUri(ctx, req)
 }
