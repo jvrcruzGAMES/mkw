@@ -28,11 +28,9 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
-	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	messagingv1 "github.com/jvrcruzGAMES/mkw/gen/npln/messaging/v1"
-	toyohrv1 "github.com/jvrcruzGAMES/mkw/gen/npln/toyohr/v1"
 	"github.com/jvrcruzGAMES/mkw/npln/names"
 	"github.com/jvrcruzGAMES/mkw/npln/nplnerr"
 	"github.com/jvrcruzGAMES/mkw/npln/server"
@@ -45,11 +43,8 @@ const backlogPerUser = 32
 
 // item is one queued delivery: either a message or an ack.
 type item struct {
-	msg   *messagingv1.RecvMessage
-	ack   *messagingv1.RecvAck
-	lobby *toyohrv1.ReceivedMessage
-	// lobbyID scopes a lobby message, so a subscriber only gets its own lobby's.
-	lobbyID string
+	msg *messagingv1.RecvMessage
+	ack *messagingv1.RecvAck
 }
 
 // hub is the mailbox set.
@@ -266,147 +261,6 @@ func (s *Service) SendAck(ctx context.Context, req *messagingv1.SendAckRequest) 
 		}})
 	}
 	return &messagingv1.SendAckResponse{}, nil
-}
-
-// ---------------------------------------------------------------------------
-// nn.npln.toyohr.v1.LobbyMessaging (Splatoon 3)
-// ---------------------------------------------------------------------------
-
-// RecvLobbyMessage streams lobby messages addressed to the caller.
-//
-// Note the shape difference from the generic service: a Splatoon 3 lobby message
-// stream is scoped to ONE lobby (the game session the player is in), so a message
-// for another lobby is not delivered here.
-func (s *Service) RecvLobbyMessage(req *toyohrv1.RecvMessageRequest, stream toyohrv1.LobbyMessaging_RecvMessageServer) error {
-	caller, err := s.caller(stream.Context())
-	if err != nil {
-		return err
-	}
-	lobby := req.GetLobby()
-	items, cancel := s.hub.open(caller.UserID + "|lobby")
-	defer cancel()
-
-	send := func(it item) error {
-		if it.lobby == nil {
-			return nil
-		}
-		if lobby != "" && it.lobbyID != "" && it.lobbyID != lobby {
-			return nil
-		}
-		return stream.Send(&toyohrv1.RecvMessageResponse{
-			Payload: &toyohrv1.RecvMessageResponse_Message{Message: it.lobby},
-		})
-	}
-	keepAlive := func() error {
-		return stream.Send(&toyohrv1.RecvMessageResponse{
-			Payload: &toyohrv1.RecvMessageResponse_KeepAlive{
-				KeepAlive: &toyohrv1.KeepAlive{
-					IdleTimeout:        durationpb.New(s.idle),
-					MessageResumeToken: s.nextToken(),
-				},
-			},
-		})
-	}
-	if err := keepAlive(); err != nil {
-		return err
-	}
-	beat := time.NewTicker(s.idle)
-	defer beat.Stop()
-	ctx := stream.Context()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-beat.C:
-			if err := keepAlive(); err != nil {
-				return err
-			}
-		case it, ok := <-items:
-			if !ok {
-				return nil
-			}
-			if err := send(it); err != nil {
-				return err
-			}
-		}
-	}
-}
-
-// SendLobbyDirect delivers a Splatoon 3 message to explicit recipients.
-func (s *Service) SendLobbyDirect(ctx context.Context, req *toyohrv1.SendMessageRequest) (*emptypb.Empty, error) {
-	caller, err := s.caller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	now := timestamppb.New(time.Now())
-	for _, target := range req.GetReceiverUsers() {
-		userID, err := s.names.UserID(target)
-		if err != nil {
-			continue
-		}
-		s.hub.deliver(userID+"|lobby", item{lobby: &toyohrv1.ReceivedMessage{
-			MessageBody:        req.GetMessageBody(),
-			SenderUser:         s.names.User(caller.UserID),
-			MessageResumeToken: s.nextToken(),
-			SendTime:           now,
-		}})
-	}
-	return &emptypb.Empty{}, nil
-}
-
-// SendLobbyMessage broadcasts to every player of a lobby.
-//
-// The "lobby" a Splatoon 3 message names is the game session the players share,
-// so the recipient list comes from the matchmaking registry rather than from the
-// sender: a client cannot broadcast into a lobby it is not in, and it cannot pick
-// who inside the lobby hears it.
-func (s *Service) SendLobbyMessage(ctx context.Context, req *toyohrv1.SendLobbyMessageRequest) (*emptypb.Empty, error) {
-	caller, err := s.caller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	lobby := req.GetLobby()
-	session, ok := s.sessionFor(lobby, caller.UserID)
-	if !ok {
-		return nil, nplnerr.NotFound("no such lobby, or you are not in it: " + lobby)
-	}
-	now := timestamppb.New(time.Now())
-	sent := 0
-	for _, us := range session.Users {
-		if us.UserID == caller.UserID {
-			continue // the sender does not need its own message back
-		}
-		s.hub.deliver(us.UserID+"|lobby", item{
-			lobbyID: lobby,
-			lobby: &toyohrv1.ReceivedMessage{
-				MessageBody:        req.GetMessageBody(),
-				SenderUser:         s.names.User(caller.UserID),
-				MessageResumeToken: s.nextToken(),
-				SendTime:           now,
-			},
-		})
-		sent++
-	}
-	log.Printf("[msg] lobby %s: pid=%d broadcast %q to %d player(s)", session.ID, caller.PID, req.GetMessageBody().GetMessageType(), sent)
-	return &emptypb.Empty{}, nil
-}
-
-// sessionFor resolves the lobby a message names, verifying membership. An empty
-// lobby name means "the session I am in", which is how the game usually sends.
-func (s *Service) sessionFor(lobby, userID string) (*matchmaking.Session, bool) {
-	if lobby != "" {
-		if id, err := s.names.GameSessionID(lobby); err == nil {
-			if session, ok := s.registry.Get(id); ok {
-				for _, us := range session.Users {
-					if us.UserID == userID {
-						return session, true
-					}
-				}
-				return nil, false
-			}
-		}
-	}
-	return s.registry.FindByUser(userID)
 }
 
 // caller returns the authenticated, non-anonymous caller.
